@@ -45,7 +45,11 @@ $MasterConfig = Get-Content -Path $MasterConfigFile.FullName | ConvertFrom-Json
 #$MacFilter = ((IP2Mac -IpAddress "0.0.0.11") -split("-"))[-1]
 $ExistingServers = (Get-ChildItem -Path "$JSONRoot\JSON" -Filter "*.json" | % { Get-Content $_.FullName | ConvertFrom-Json })
 
-$SelectedDomain = $ExistingServers.JoinOptions.UserDNSDomain | Select-Object -Unique | Out-GridView -Title "Select AD domain where to join the server" -OutputMode Single
+if ($ExistingServers.JoinOptions.UserDNSDomain.Count -gt 1) {
+    $SelectedDomain = $ExistingServers.JoinOptions.UserDNSDomain | Select-Object -Unique | Out-GridView -Title "Select AD domain where to join the server" -OutputMode Single
+} else {
+    $SelectedDomain = $ExistingServers.JoinOptions.UserDNSDomain
+}
 $DomainServers = $ExistingServers | where {$_.JoinOptions.UserDNSDomain -eq $SelectedDomain}
 if ($null -eq $DomainServers) {
     Throw "No Active Directory domains have been created, use C:\Scripts\Tools\Create-VMDomain.ps1 to create."
