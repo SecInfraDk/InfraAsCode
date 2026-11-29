@@ -3,6 +3,9 @@
     Create folder structure.
     Download scripts from Github.
 
+    ToDo:
+    - IF HyperV VM enable PS Module
+
 #>
 
 
