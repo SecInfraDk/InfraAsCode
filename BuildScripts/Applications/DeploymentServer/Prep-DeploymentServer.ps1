@@ -132,7 +132,8 @@ $RequiredRepos += $Platform
 $Repositories | Where {$_.name -in $RequiredRepos} | ForEach-Object {
 
     $RepoPath = "$RootPath\$($_.Name)"
-    $ZipPath  = "$RepoPath.zip"    
+    $ZipPath  = "$RepoPath.zip"
+    $Name = $_.Name
 
     # Download
     Invoke-RestMethod -Uri "$($_.html_url)/zipball/$($_.Default_Branch)" -UseBasicParsing -OutFile $ZipPath
@@ -141,9 +142,20 @@ $Repositories | Where {$_.name -in $RequiredRepos} | ForEach-Object {
     Expand-Archive -Path $ZipPath -DestinationPath $RepoPath -Force
 
     # Cleanup
-    $ExtractedRoot = Get-ChildItem -Path $RepoPath -Filter "*$($_.Name)*" -Directory | Select-Object -First 1
-    Get-ChildItem -LiteralPath $ExtractedRoot.FullName -Force | Copy-Item -Destination $RepoPath -Force
-    Remove-Item -LiteralPath $ExtractedRoot.FullName -Recurse -Force
+    $ExtractedRoot = Get-ChildItem -Path $RepoPath -Filter "*$Name*" -Directory | Select-Object -First 1
+    $Files = (Get-ChildItem -Path $ExtractedRoot.FullName -Recurse -file).FullName
+    
+    $Files | foreach {
+        $Destination = $_ -replace("\\$($ExtractedRoot.Name)", "")
+        $Parent = $(Split-Path -Path $Destination -Parent)
+        
+        if (!(Test-Path -Path $Parent)) {
+            New-Item -Path $Parent -ItemType Directory | Out-Null
+        }
+        Move-Item -Path $($_) -Destination $Destination -Force
+    }
+
+    Remove-Item -Path $ExtractedRoot.FullName -Recurse -Force
 
     Remove-Item -Path $ZipPath
 }
