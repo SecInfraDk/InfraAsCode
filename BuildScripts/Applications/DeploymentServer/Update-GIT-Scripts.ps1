@@ -1,4 +1,13 @@
-﻿# Select platform.
+﻿# Path to PVE scripts and Functions.
+# ------------------------------------------------------------
+if ($PSScriptRoot -and $PSScriptRoot -ne "") {
+    $RootPath = $PSScriptRoot
+} else {
+    $RootPath  = "C:\Scripts"
+}
+
+
+# Select platform.
 # ------------------------------------------------------------
 $ComputerSystem = Get-CimInstance -ClassName Win32_ComputerSystem
 switch ($ComputerSystem.Manufacturer) {
