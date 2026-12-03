@@ -15,6 +15,8 @@ Add-Type -AssemblyName System.Drawing
 
 $ScriptRoot = "C:\Scripts\InfraAsCode\ConfigFiles"
 
+
+# ------------------------------------------------------------
 # Import master config
 # ------------------------------------------------------------
 if (-NOT (Test-Path -Path "$ScriptRoot\MasterServerConfig.json")) {
@@ -28,17 +30,21 @@ if (-NOT (Test-Path -Path "$ScriptRoot\MasterServerConfig.json")) {
 
     if ($FileDialog.ShowDialog() -eq "OK") {
         $MasterJSON = Get-Content -Path $FileDialog.FileName | ConvertFrom-Json
+        $JSONParrent = Split-Path $FileDialog.FileName -Parent
     }
     else {
         Throw "No file selected"
     }
 } else {
     $MasterJSON  = Get-Content "$ScriptRoot\MasterServerConfig.json" | ConvertFrom-Json
+    $JSONParrent = $ScriptRoot
 }
 
 $MasterJSON = $MasterJSON | Where {$_.Name -like "*Node*"}
 
 
+
+# ------------------------------------------------------------
 # Guest JSON directory Path
 # ------------------------------------------------------------
 Import-Module WebAdministration -ErrorAction Stop
@@ -57,11 +63,10 @@ if (-NOT (Test-Path -Path "$JSONRoot\JSON")) {
 }
 
 
+# ------------------------------------------------------------
 # Load Template "Function"
 # ------------------------------------------------------------
 $loadTemplate = {
-    Write-Host $ServerTemplate.SelectedIndex
-    $JSON.Roles
 
     if ($ServerTemplate.SelectedIndex -eq 0) {
         $ServerName.Parent.Controls | Foreach {
@@ -95,59 +100,66 @@ $loadTemplate = {
         $Password.Text           = $JSON.JoinOptions.Password
 
         # Network
-#        $MACAddress.Text         = $JSON.Network.PhysicalAddress
         $IPAddress.Text          = $JSON.Network.IPv4Address
         $SubnetMask.Text         = $JSON.Network.SubnetMask
         $DefaultGateway.Text     = $JSON.Network.DefaultGateway
         $DNSServers.Text         = ($JSON.Network.DNSServers -join ", ")
 
-        # Hardware
-#        $CPUSockets.Value        = $JSON.Hardware.CPUSockets
-#        $CPUCores.Value          = $JSON.Hardware.CPUCores
-#        $MaxMemory.SelectedItem  = $JSON.Hardware.MaxMemory
-#        $OSDisk.SelectedItem     = $JSON.Hardware.Disks.System
-
-        # Data Disks
-#        for ($i=0; $i -lt $ComboDataDisks.Count; $i++) {
-#            if ($i -lt $JSON.Hardware.Disks.Data.Count) {
-#                $ComboDataDisks[$i].SelectedItem = [int]$JSON.Hardware.Disks.Data[$i]
-#            }
-#            else {
-#                $ComboDataDisks[$i].SelectedItem = 0
-#            }
-#        }
     }
 }
 
-<#
-$UpdateMac = {
-    if ([System.Net.IPAddress]::TryParse(($IPAddress.Text), [ref]$null)) {
-        $ip = ($IPAddress.Text) -split("\.")
-        $MACAddress.Text = "BC-24-{0:X2}-{1:X2}-{2:X2}-{3:X2}" -f [int]$ip[0], [int]$ip[1], [int]$ip[2], [int]$ip[3]
-    } else {
-        $MACAddress.Text = "Err"
-    }
-}
-#>
 
+# ------------------------------------------------------------
+# Update IP, GW, DNS and Storage addresses
+# ------------------------------------------------------------
+$updateNetworkFields = {
+    param($sender, $eventArgs)
+
+    $managementIP = $IPAddress.Text.Trim()
+    if ($managementIP -notmatch '^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$') {
+        return
+    }
+
+    $octets = $managementIP -split '\.'
+    foreach ($octet in $octets) {
+        if ([int]$octet -gt 255) {
+            return
+        }
+    }
+
+    if ($sender -eq $IPAddress) {
+        $managementPrefix = $octets[0..2] -join '.'
+
+        $DefaultGateway.Text = "$managementPrefix.1"
+        $DNSServers.Text     = "$managementPrefix.11, $managementPrefix.12"
+    }
+
+    $macAddress = $StorageMacOne.Text.Trim()
+    if ($macAddress -notmatch '^[0-9A-F]{2}([:-])(?:[0-9A-F]{2}\1){4}[0-9A-F]{2}$') {
+        return
+    }
+
+    $lastOctet = [int]$octets[3]
+
+    $StorageIPOne.Text   = "10.71.1.$lastOctet"
+    $StorageIPTwo.Text   = "10.71.2.$lastOctet"
+    $StorageMaskOne.Text = '255.255.255.0'
+    $StorageMaskTwo.Text = '255.255.255.0'
+}
+
+
+# ------------------------------------------------------------
+# Roles list Window
+# ------------------------------------------------------------
 $ShowRoles = {
-<#
-    $RolesJSON = Get-Content "$JSONRoot\MasterRoles.json" -Raw | ConvertFrom-Json
-    $RolesJSON | % {
-        $displayName = '"{0}";' -f $_.DisplayName
-        $Name = '"{0}";' -f $_.Name
-        Write-Host ('[PSCustomObject]@{{ "DisplayName" = {0,-38} "Name" = {1,-26} }}' -f $DisplayName, $Name)
-    }
-#>
 
-    $RolesJSON  = @(
-        [PSCustomObject]@{ "DisplayName" = "Hyper-V";             "Name" = "Hyper-V";             }
-        [PSCustomObject]@{ "DisplayName" = "Failover Clustering"; "Name" = "Failover-Clustering"; }
-    )
+    $RolesJSON = Get-Content "$JSONParrent\GUI-List-Roles.json" -Raw | ConvertFrom-Json
 
+    #$RolesJSON  = @(
+    #    [PSCustomObject]@{ "DisplayName" = "Hyper-V";             "Name" = "Hyper-V";             }
+    #    [PSCustomObject]@{ "DisplayName" = "Failover Clustering"; "Name" = "Failover-Clustering"; }
+    #)
 
-    # Roles list Window
-    # ------------------------------------------------------------
     $Rolesform = New-Object System.Windows.Forms.Form
     $Rolesform.Text = 'Select Server Roles'
     $Rolesform.Size = New-Object System.Drawing.Size(300,525)
@@ -207,25 +219,18 @@ $ShowRoles = {
     $Rolesform.ShowDialog() | Out-Null
 }
 
+
+# ------------------------------------------------------------
+# Tasks Window
+# ------------------------------------------------------------
 $ShowTasks = {
 
-<#
-    $TasksJSON = Get-Content "$JSONRoot\MasterTasks.json" -Raw | ConvertFrom-Json
-    $TasksJSON | % {
-        $displayName = '"{0}";' -f $_.DisplayName
-        $Name = '"{0}";' -f $_.Name
-        Write-Host ('[PSCustomObject]@{{ "DisplayName" = {0,-50} "Name" = {1,-24} "Priority" = {2,-4}}}' -f $DisplayName, $Name, $("$($_.Priority)"))
-    }
-#>
+    $TasksJSON = Get-Content "$JSONParrent\GUI-List-Tasks.json" -Raw | ConvertFrom-Json
 
+    #$TasksJSON = @(
+    #    [PSCustomObject]@{ "DisplayName" = "General Cleanup Script"; "Name" = "Cleanup.ps1"; "Priority" = 100 }
+    #)
 
-    $TasksJSON = @(
-        [PSCustomObject]@{ "DisplayName" = "General Cleanup Script";                          "Name" = "Cleanup.ps1";           "Priority" = 100 }
-    )
-
-
-    # Roles list Window
-    # ------------------------------------------------------------
     $Tasksform = New-Object System.Windows.Forms.Form
     $Tasksform.Text = 'Select RunOnce'
     $Tasksform.Size = New-Object System.Drawing.Size(400,525)
@@ -307,9 +312,13 @@ $ShowTasks = {
     $Tasksform.ShowDialog() | Out-Null
 }
 
-$update= {
-    # Convert FormData To JSON config and Save
-    # ------------------------------------------------------------
+
+
+# ------------------------------------------------------------
+# Save JSON config file
+# ------------------------------------------------------------
+$SaveConfig = {
+
     $DomainName = $DomainName.Text.Trim()
     $OrganizationalUnit = $OrganizationalUnit.Text.Trim()
 
@@ -360,11 +369,11 @@ $update= {
         DomainName  = if ($DomainName) { $DomainName } else { $null }
 
         JoinOptions = [ordered]@{
-            UserDomain         = $UserDomain.Text.Trim()
-            UserDNSDomain      = $UserDNSDomain.Text.Trim()
-            OrganizationalUnit = if ($OrganizationalUnit) { $OrganizationalUnit } else { $null }
-            Username           = $UserName.Text.Trim()
-            Password           = $Password.Text
+            UserDomain         = if ($UserDomain)         { $UserDomain.Text.Trim()         } else { $null }
+            UserDNSDomain      = if ($UserDNSDomain)      { $UserDNSDomain.Text.Trim()      } else { $null }
+            OrganizationalUnit = if ($OrganizationalUnit) { $OrganizationalUnit.Text.trim() } else { $null }
+            Username           = if ($UserName)           { $UserName.Text.Trim()           } else { $null }
+            Password           = if ($Password)           { $Password.Text.Trim()           } else { $null }
         }
 
         Network = [ordered]@{
@@ -396,6 +405,7 @@ $update= {
 }
 
 
+# ------------------------------------------------------------
 # Query window
 # ------------------------------------------------------------
 $Queryform = New-Object System.Windows.Forms.Form
@@ -618,19 +628,7 @@ $Queryform.Controls.Add($IPAddressLabel)
 $IPAddress = New-Object System.Windows.Forms.TextBox
 $IPAddress.Location = New-Object System.Drawing.Point(160,360)
 $IPAddress.Size = New-Object System.Drawing.Size(110,20)
-$IPAddress.Add_TextChanged(
-    {
-        $MGMT_IP = $IPAddress.Text.Trim()
-        if ($MGMT_IP -notmatch '^(?:[0-9]{1,3}\.){3}([0-9]{1,3})$') { return }
-
-        $lastOctet = [int]$Matches[1]
-        if ($lastOctet -gt 255) { return }
-
-        $lastOctetPattern = '(?<=\.)(?:x|[0-9]{1,3})$'
-        $StorageIPOne.Text = $StorageIPOne.Text -replace $lastOctetPattern, "$lastOctet"
-        $StorageIPTwo.Text = $StorageIPTwo.Text -replace $lastOctetPattern, "$lastOctet"
-    }
-)
+$IPAddress.Add_TextChanged($updateNetworkFields)
 $Queryform.Controls.Add($IPAddress)
 
 # SubnetMask Label
@@ -728,33 +726,14 @@ $Queryform.Controls.Add($StorageLabel)
 $StorageMacOne = New-Object System.Windows.Forms.TextBox
 $StorageMacOne.Location = New-Object System.Drawing.Point(160,555)
 $StorageMacOne.Size = New-Object System.Drawing.Size(110,20)
-$StorageMacOne.Add_TextChanged(
-    {
-        if ($StorageMacOne.Text.Trim() -notmatch '^(?:[0-9A-F]{2}-){5}[0-9A-F]{2}$') {
-            return
-        }
-
-        if ($IPAddress.Text.Trim() -notmatch '^(?:[0-9]{1,3}\.){3}([0-9]{1,3})$') {
-            return
-        }
-
-        $lastOctet = [int]$Matches[1]
-        if ($lastOctet -gt 255) {
-            return
-        }
-
-        $StorageIPOne.Text   = "10.71.1.$lastOctet"
-        $StorageIPTwo.Text   = "10.71.2.$lastOctet"
-        $StorageMaskOne.Text = '255.255.255.0'
-        $StorageMaskTwo.Text = '255.255.255.0'
-    }
-)
+$StorageMacOne.Add_TextChanged($updateNetworkFields)
 $Queryform.Controls.Add($StorageMacOne)
 
 # Mac Address Two
 $StorageMacTwo = New-Object System.Windows.Forms.TextBox
 $StorageMacTwo.Location = New-Object System.Drawing.Point(280,555)
 $StorageMacTwo.Size = New-Object System.Drawing.Size(110,20)
+$StorageMacTwo.Add_TextChanged($updateNetworkFields)
 $Queryform.Controls.Add($StorageMacTwo)
 
 # IPv4Address Label
@@ -828,19 +807,19 @@ $Queryform.Controls.Add($btnAddTasks)
 # ------------------------------------------------------------
 
 # Add / Update button
-$updateButton = New-Object System.Windows.Forms.Button
-$updateButton.Location = New-Object System.Drawing.Point(320,690)
-$updateButton.Size = New-Object System.Drawing.Size(73,22)
-$updateButton.Text = 'Create'
-$updateButton.Add_Click($update)
-$Queryform.Controls.Add($updateButton)
+$SaveButton = New-Object System.Windows.Forms.Button
+$SaveButton.Location = New-Object System.Drawing.Point(320,690)
+$SaveButton.Size = New-Object System.Drawing.Size(73,22)
+$SaveButton.Text = 'Create'
+$SaveButton.Add_Click($SaveConfig)
+$Queryform.Controls.Add($SaveButton)
 
 # Exit Button
-$exitButton = New-Object System.Windows.Forms.Button
-$exitButton.Location = New-Object System.Drawing.Point(405,690)
-$exitButton.Size = New-Object System.Drawing.Size(73,22)
-$exitButton.Text = 'Exit'
-$Queryform.CancelButton = $exitButton
-$Queryform.Controls.Add($exitButton)
+$ExitButton = New-Object System.Windows.Forms.Button
+$ExitButton.Location = New-Object System.Drawing.Point(405,690)
+$ExitButton.Size = New-Object System.Drawing.Size(73,22)
+$ExitButton.Text = 'Exit'
+$Queryform.CancelButton = $ExitButton
+$Queryform.Controls.Add($ExitButton)
 
 $Queryform.ShowDialog() | Out-Null
