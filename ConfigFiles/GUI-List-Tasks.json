@@ -22,7 +22,7 @@
     {
         "DisplayName":  "Cleanup After PDC Installation",
         "Name":  "ADDS-Cleanup.ps1",
-        "Priority":  100
+        "Priority":  99
     },
     {
         "DisplayName":  "AD Hardening (MSFT Baselines)",
