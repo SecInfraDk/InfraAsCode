@@ -225,7 +225,7 @@ $ShowRoles = {
 # ------------------------------------------------------------
 $ShowTasks = {
 
-    $TasksJSON = Get-Content "$JSONParrent\GUI-List-Tasks.json" -Raw | ConvertFrom-Json
+    $TasksJSON = (Get-Content "$JSONParrent\GUI-List-Tasks.json" -Raw | ConvertFrom-Json) | Sort-Object -Property Priority
 
     #$TasksJSON = @(
     #    [PSCustomObject]@{ "DisplayName" = "General Cleanup Script"; "Name" = "Cleanup.ps1"; "Priority" = 100 }
