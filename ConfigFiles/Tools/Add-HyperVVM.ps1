@@ -13,10 +13,60 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 
-$MasterJSON = Get-Content "G:\Shares\SecInfraDK\InfraAsCode\ConfigFiles\MasterServerConfig.json" -Raw | ConvertFrom-Json
+$ScriptRoot = "C:\Scripts\InfraAsCode\ConfigFiles"
+
+
+# ------------------------------------------------------------
+# Import master config
+# ------------------------------------------------------------
+if (-NOT (Test-Path -Path "$ScriptRoot\MasterServerConfig.json")) {
+
+    Add-Type -AssemblyName System.Windows.Forms
+
+    $FileDialog = New-Object System.Windows.Forms.OpenFileDialog
+    $FileDialog.InitialDirectory = $RootPath
+    $FileDialog.Filter = "JSON files (*.json)|*.json"
+    $FileDialog.Title  = "Select file"
+
+    if ($FileDialog.ShowDialog() -eq "OK") {
+        $MasterJSON = Get-Content -Path $FileDialog.FileName | ConvertFrom-Json
+        $JSONParrent = Split-Path $FileDialog.FileName -Parent
+    }
+    else {
+        Throw "No file selected"
+    }
+} else {
+    $MasterJSON  = Get-Content "$ScriptRoot\MasterServerConfig.json" | ConvertFrom-Json
+    $JSONParrent = $ScriptRoot
+}
+
+$MasterJSON = $MasterJSON | Where {$_.Name -Notlike "*Node*"}
+
+
+
+# ------------------------------------------------------------
+# Guest JSON directory Path
+# ------------------------------------------------------------
+Import-Module WebAdministration -ErrorAction Stop
+
+$DefaultSite  = Get-ChildItem "IIS:\Sites" | Select-Object -First 1
+$SiteName     = $DefaultSite.Name
+$PhysicalPath = [Environment]::ExpandEnvironmentVariables($DefaultSite.physicalPath)
+
+if ([string]::IsNullOrWhiteSpace($PhysicalPath) -or (-not (Test-Path -Path $PhysicalPath))) {
+    throw "Invalid IIS physical path: $PhysicalPath"
+}
+
+$JSONRoot = Join-Path -Path $PhysicalPath -ChildPath "\Deployment\ConfigFiles"
+if (-NOT (Test-Path -Path "$JSONRoot\JSON")) {
+    New-Item -Path "$JSONRoot\JSON" -ItemType Directory | Out-Null
+}
+
+
+# ------------------------------------------------------------
+# Load Template "Function"
+# ------------------------------------------------------------
 $loadTemplate = {
-    Write-Host $ServerTemplate.SelectedIndex
-    $JSON.Roles
 
     if ($ServerTemplate.SelectedIndex -eq 0) {
         $ServerName.Parent.Controls | Foreach {
@@ -37,17 +87,45 @@ $loadTemplate = {
     } else {
         $Script:JSON = $MasterJSON[$($ServerTemplate.SelectedIndex -1)]
 
+        # List Existing Domains, and "join options"
+        $ExistingDomains = @(
+            [PSCustomObject]@{
+                DomainName="New Domain";
+                JoinOptions=[PSCustomObject]@{
+                    UserDomain="";
+                    UserDNSDomain="";
+                    OrganizationalUnit="";
+                    Username="DomainJoin";
+                    Password=(-join ((48..57) + (65..90) + (97..122) | Get-Random -Count 25 | ForEach-Object {[char]$_}));
+                };
+                Network="";
+            }
+        )
+
+        $ExistingServers = (Get-ChildItem -Path "$JSONRoot\JSON" -Filter "*.json" | % { Get-Content $_.FullName | ConvertFrom-Json })
+        $ExistingDomains += $ExistingServers | Where-Object { [string]::IsNullOrWhiteSpace($_.JoinOptions.OrganizationalUnit) } |
+                Select-Object @{Name = 'DomainName'; Expression = {
+                    if ($_.DomainName) {
+                        $_.DomainName
+                    } else {
+                        $_.JoinOptions.UserDNSDomain
+                    }
+                 }
+            }, JoinOptions, Network | Where-Object { $_.DomainName } | Sort-Object -Property DomainName -Unique
+        Write-Host $ExistingDomains.Network
+
+
         # Populate form controls
         $ServerName.Text         = $JSON.Name
         $Description.Text        = $JSON.Description
-        $DomainName.Text         = $(if ($null -eq $JSON.DomainName) { "" } else { $JSON.DomainName })
+        #$DomainName.Text         = $(if ($null -eq $JSON.DomainName) { "" } else { $JSON.DomainName })
 
         # Join options
-        $UserDomain.Text         = $JSON.JoinOptions.UserDomain
-        $UserDNSDomain.Text      = $JSON.JoinOptions.UserDNSDomain
-        $OrganizationalUnit.Text = $(if ($null -eq $JSON.JoinOptions.OrganizationalUnit) { "" } else { $JSON.JoinOptions.OrganizationalUnit })
-        $UserName.Text           = $JSON.JoinOptions.Username
-        $Password.Text           = $JSON.JoinOptions.Password
+        #$UserDomain.Text         = $JSON.JoinOptions.UserDomain
+        #$UserDNSDomain.Text      = $JSON.JoinOptions.UserDNSDomain
+        #$OrganizationalUnit.Text = $(if ($null -eq $JSON.JoinOptions.OrganizationalUnit) { "" } else { $JSON.JoinOptions.OrganizationalUnit })
+        #$UserName.Text           = $JSON.JoinOptions.Username
+        #$Password.Text           = $JSON.JoinOptions.Password
 
         # Network
         $MACAddress.Text         = $JSON.Network.PhysicalAddress
@@ -85,7 +163,12 @@ $UpdateMac = {
 
 $ShowRoles = {
 
-    $RolesJSON = Get-Content ".\MasterRoles.json" -Raw | ConvertFrom-Json
+    $RolesJSON = Get-Content "$JSONParrent\GUI-List-Roles.json" -Raw | ConvertFrom-Json
+
+    #$RolesJSON  = @(
+    #    [PSCustomObject]@{ "DisplayName" = "Hyper-V";             "Name" = "Hyper-V";             }
+    #    [PSCustomObject]@{ "DisplayName" = "Failover Clustering"; "Name" = "Failover-Clustering"; }
+    #)
 
     # Roles list Window
     # ------------------------------------------------------------
@@ -150,7 +233,11 @@ $ShowRoles = {
 
 $ShowTasks = {
 
-    $TasksJSON = Get-Content ".\MasterTasks.json" -Raw | ConvertFrom-Json
+    $TasksJSON = (Get-Content "$JSONParrent\GUI-List-Tasks.json" -Raw | ConvertFrom-Json) | Sort-Object -Property Priority
+
+    #$TasksJSON = @(
+    #    [PSCustomObject]@{ "DisplayName" = "General Cleanup Script"; "Name" = "Cleanup.ps1"; "Priority" = 100 }
+    #)
 
     # Roles list Window
     # ------------------------------------------------------------
@@ -232,8 +319,61 @@ $ShowTasks = {
     $Tasksform.ShowDialog() | Out-Null
 }
 
-$update= {
-    Write-Host $($JSON | Convertto-Json)
+# ------------------------------------------------------------
+# Save JSON config file
+# ------------------------------------------------------------
+$SaveConfig = {
+
+    $DomainName = $DomainName.Text.Trim()
+    $OrganizationalUnit = $OrganizationalUnit.Text.Trim()
+
+    $Roles = @(
+        foreach ($roleName in $($json.Roles.name)) {
+            [ordered]@{
+                name   = $roleName
+                status = 'Pending'
+            }
+        }
+    )
+
+    $Tasks = @(
+        foreach ($taskName in $JSON.Tasks.Name) {
+            [ordered]@{
+                name   = $taskName
+                status = 'Pending'
+            }
+        }
+    )
+    
+    $ServerConfig = [ordered]@{
+        Name        = $ServerName.Text.Trim()
+        Description = $Description.Text.Trim()
+        DomainName  = if ($DomainName) { $DomainName } else { $null }
+
+        JoinOptions = [ordered]@{
+            UserDomain         = if ($UserDomain)         { $UserDomain.Text.Trim()         } else { $null }
+            UserDNSDomain      = if ($UserDNSDomain)      { $UserDNSDomain.Text.Trim()      } else { $null }
+            OrganizationalUnit = if ($OrganizationalUnit) { $OrganizationalUnit.Text.trim() } else { $null }
+            Username           = if ($UserName)           { $UserName.Text.Trim()           } else { $null }
+            Password           = if ($Password)           { $Password.Text.Trim()           } else { $null }
+        }
+
+        Network = [PSCustomObject]@{
+            PhysicalAddress = $MacAddress.Text.Trim()
+            IPv4Address     = $IPAddress.Text.Trim()
+            SubnetMask      = $SubnetMask.Text.Trim()
+            DefaultGateway  = $DefaultGateway.Text.Trim()
+            DNSServers      = @($DNSServers.Text.Trim() -split(", "))
+        }
+
+        Roles    = $Roles
+        Tasks    = $Tasks
+    }
+
+
+    $ServerConfig | ConvertTo-Json -Depth 5 | Out-File -FilePath "$JSONRoot\JSON\$($ServerConfig.Network.PhysicalAddress).json" -Encoding utf8 -ErrorAction Stop
+    $Queryform.Close()
+
 }
 
 
@@ -320,11 +460,36 @@ $DomainNameLabel.Text = 'Domain Name:'
 $Queryform.Controls.Add($DomainNameLabel)
 
 # Domain Name
-$DomainName = New-Object System.Windows.Forms.TextBox
-$DomainName.Location = New-Object System.Drawing.Point(160,115)
-$DomainName.Size = New-Object System.Drawing.Size(200,20)
-$Queryform.Controls.Add($DomainName)
+if (-NOT ($ExistingDomains)) {
+    $DomainName = New-Object System.Windows.Forms.TextBox
+    $DomainName.Location = New-Object System.Drawing.Point(160,115)
+    $DomainName.Size = New-Object System.Drawing.Size(200,20)
+    $Queryform.Controls.Add($DomainName)
+} else {
+    $DomainName = New-Object System.Windows.Forms.ComboBox
+    $DomainName.Location = New-Object System.Drawing.Point(160,115)
+    $DomainName.Size = New-Object System.Drawing.Size(200,20)
+    $DomainName.DropDownStyle = 'DropDownList'
 
+    [void]$DomainName.Items.AddRange($ExistingDomains.DomainName)
+
+    $DomainName.SelectedIndex = 0
+    $DomainName.Add_SelectedIndexChanged({ 
+        # Update Join Options
+        $UserDomain.Text         = $ExistingDomains[$($DomainName.SelectedIndex)].JoinOptions.UserDomain
+        $UserDNSDomain.Text      = $ExistingDomains[$($DomainName.SelectedIndex)].JoinOptions.UserDNSDomain
+        $OrganizationalUnit.Text = $ExistingDomains[$($DomainName.SelectedIndex)].JoinOptions.OrganizationalUnit
+        $UserName.Text           = $ExistingDomains[$($DomainName.SelectedIndex)].JoinOptions.Username
+        $Password.Text           = $ExistingDomains[$($DomainName.SelectedIndex)].JoinOptions.Password
+
+        # Update Network Defaults.
+        $IPAddress.Text          = $ExistingDomains[$($DomainName.SelectedIndex)].Network.IPv4Address
+        $SubnetMask.Text         = $ExistingDomains[$($DomainName.SelectedIndex)].Network.SubnetMask
+        $DefaultGateway.Text     = $ExistingDomains[$($DomainName.SelectedIndex)].Network.DefaultGateway
+        $DNSServers.Text         = ($ExistingDomains[$($DomainName.SelectedIndex)].Network.DNSServers -join ", ")
+    })
+    $Queryform.Controls.Add($DomainName)
+}
 
 # ------------------------------------------------------------
 # Domain Join Options.
@@ -631,19 +796,19 @@ $Queryform.Controls.Add($btnAddTasks)
 # ------------------------------------------------------------
 
 # Add / Update button
-$updateButton = New-Object System.Windows.Forms.Button
-$updateButton.Location = New-Object System.Drawing.Point(320,690)
-$updateButton.Size = New-Object System.Drawing.Size(73,22)
-$updateButton.Text = 'Add'
-$updateButton.Add_Click($update)
-$Queryform.Controls.Add($updateButton)
+$SaveButton = New-Object System.Windows.Forms.Button
+$SaveButton.Location = New-Object System.Drawing.Point(320,690)
+$SaveButton.Size = New-Object System.Drawing.Size(73,22)
+$SaveButton.Text = 'Add'
+$SaveButton.Add_Click($SaveConfig)
+$Queryform.Controls.Add($SaveButton)
 
 # Exit Button
-$exitButton = New-Object System.Windows.Forms.Button
-$exitButton.Location = New-Object System.Drawing.Point(405,690)
-$exitButton.Size = New-Object System.Drawing.Size(73,22)
-$exitButton.Text = 'Exit'
-$Queryform.CancelButton = $exitButton
-$Queryform.Controls.Add($exitButton)
+$ExitButton = New-Object System.Windows.Forms.Button
+$ExitButton.Location = New-Object System.Drawing.Point(405,690)
+$ExitButton.Size = New-Object System.Drawing.Size(73,22)
+$ExitButton.Text = 'Exit'
+$Queryform.CancelButton = $ExitButton
+$Queryform.Controls.Add($ExitButton)
 
 $Queryform.ShowDialog() | Out-Null
