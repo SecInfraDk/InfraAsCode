@@ -1,0 +1,8 @@
+﻿{
+    "DisplayName":  "PVE Standalone Node",
+    "HostName":  "PVE-01",
+    "User":  "root@pam",
+    "TokenID":  "PowerShell",
+    "Token":  "geratwrestq34wesgq3a4tsg",
+    "Host":  "10.36.1.23"
+}
