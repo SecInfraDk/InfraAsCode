@@ -174,43 +174,60 @@ if ($env:COMPUTERNAME -ne $ServerConfig.Name) {
 }
 
 
-# Install Server Roles
+# Start local DSC configuration for Windows Features
 # ------------------------------------------------------------
-Foreach ($Role in $ServerConfig.Roles) {
+$DscPath = "$env:ProgramData\Bootstrap\DSC"
 
-    $RoleStatus = Get-WindowsFeature -Name $Role.Name
+New-Item -Path $DscPath -ItemType Directory -Force | Out-Null
 
-    switch ($Role.status) {
-        "Pending" {
+# Generate DSC configuration from the requested server roles.
+# JSON contains only the feature names; DSC owns installation state.
+Configuration ServerRoles {
 
-            # Change Task to Started
-            # ------------------------------------------------------------
-            $Role.status = "Started"
-            $ServerConfig | ConvertTo-Json -Depth 5 | Out-File -FilePath "$RootPath\ServerConfig.json" -Encoding utf8 -Force
+    Import-DscResource -ModuleName PSDesiredStateConfiguration
 
+    Node localhost {
+    
+        foreach ($FeatureName in @($ServerData.Roles | ForEach-Object { $_.Name })) {
 
-            # Install selected Role / Feature
-            # ------------------------------------------------------------
-            if ($RoleStatus.InstallState -eq "Available") {
-                Install-WindowsFeature -Name $Role.Name -IncludeManagementTools -Restart
+            WindowsFeature $FeatureName {
+                Name   = $FeatureName
+                Ensure = 'Present'
             }
         }
 
-        "Started" {
+    }
+}
 
-            if ($RoleStatus.InstallState -eq "Installed") {
+[DSCLocalConfigurationManager()]
+Configuration DSCLCM {
 
-                # Change Task to Completed
-                # ------------------------------------------------------------
-                $Role.status = "Completed"
-                $ServerConfig | ConvertTo-Json -Depth 5 | Out-File -FilePath "$RootPath\ServerConfig.json" -Encoding utf8 -Force
-            }
-        }
+    Node localhost {
 
-        "Completed" {
+        Settings {
+            RefreshMode                    = 'Push'                  # Use local DSC Config
+            ConfigurationMode              = 'ApplyAndAutoCorrect'   # Reinstall missing roles and featuers
+            ConfigurationModeFrequencyMins = 30                      # Check every 30 min
+            RefreshFrequencyMins           = 30                      # 
+            RebootNodeIfNeeded             = $true                   # 
+            ActionAfterReboot              = 'ContinueConfiguration' # 
         }
     }
 }
+
+DSCLCM -OutputPath $DscPath | Out-Null
+Set-DscLocalConfigurationManager -Path $DscPath -Force
+
+# Compile configuration and submit it to the local DSC engine.
+ServerRoles -OutputPath $DscPath | Out-Null
+
+Start-DscConfiguration -Path $DscPath -Force | Out-Null
+
+
+# Wait for DSC to complete before running more scripts
+# ------------------------------------------------------------
+$DscJob = Get-Job | Where-Object { $_.Command -like '*Start-DscConfiguration*' -and $_.State -eq 'Running' }
+if ($DscJob) { $DscJob | Wait-Job | Receive-Job -ErrorAction Stop }
 
 
 # Get Scripts, and execute
