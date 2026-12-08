@@ -46,7 +46,56 @@ $Features = @("Web-Server",
               "Web-Mgmt-Tools",
               "Web-Mgmt-Console"
               )
-Get-WindowsFeature -name $Features | Install-WindowsFeature | Out-Null
+
+
+# Start local DSC configuration for Windows Features
+# ------------------------------------------------------------
+$DscPath = "$env:ProgramData\Bootstrap\DSC"
+
+New-Item -Path $DscPath -ItemType Directory -Force | Out-Null
+
+# Generate DSC configuration from the requested server roles.
+# JSON contains only the feature names; DSC owns installation state.
+Configuration ServerRoles {
+
+    Import-DscResource -ModuleName PSDesiredStateConfiguration
+
+    Node localhost {
+    
+        foreach ($FeatureName in @($ServerData.Roles | ForEach-Object { $_.Name })) {
+
+            WindowsFeature $FeatureName {
+                Name   = $FeatureName
+                Ensure = 'Present'
+            }
+        }
+
+    }
+}
+
+[DSCLocalConfigurationManager()]
+Configuration DSCLCM {
+
+    Node localhost {
+
+        Settings {
+            RefreshMode                    = 'Push'                  # Use local DSC Config
+            ConfigurationMode              = 'ApplyAndAutoCorrect'   # Reinstall missing roles and featuers
+            ConfigurationModeFrequencyMins = 30                      # Check every 30 min
+            RefreshFrequencyMins           = 30                      # 
+            RebootNodeIfNeeded             = $true                   # 
+            ActionAfterReboot              = 'ContinueConfiguration' # 
+        }
+    }
+}
+
+DSCLCM -OutputPath $DscPath | Out-Null
+Set-DscLocalConfigurationManager -Path $DscPath -Force
+
+# Compile configuration and submit it to the local DSC engine.
+ServerRoles -OutputPath $DscPath | Out-Null
+
+Start-DscConfiguration -Path $DscPath -Force | Out-Null
 
 
 # Get Default Site configuration
