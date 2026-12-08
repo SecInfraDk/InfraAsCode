@@ -98,6 +98,12 @@ ServerRoles -OutputPath $DscPath | Out-Null
 Start-DscConfiguration -Path $DscPath -Force | Out-Null
 
 
+# Wait for DSC to complete before continuing
+# ------------------------------------------------------------
+$DscJob = Get-Job | Where-Object { $_.Command -like '*Start-DscConfiguration*' -and $_.State -eq 'Running' }
+if ($DscJob) { $DscJob | Wait-Job | Receive-Job -ErrorAction Stop }
+
+
 # Get Default Site configuration
 # ------------------------------------------------------------
 Import-Module WebAdministration -ErrorAction Stop
