@@ -7,6 +7,17 @@
     - IF HyperV VM enable PS Module
 
 #>
+[CmdletBinding()]
+param()
+
+
+# Keep PowerShell window open on errors
+# ------------------------------------------------------------
+trap {
+    Write-Host "`nERROR: $($_.Exception.Message)" -ForegroundColor Red
+    Read-Host "Press ENTER to close"
+    break
+}
 
 
 # Path to PVE scripts and Functions.
@@ -23,14 +34,9 @@ if ($PSScriptRoot -and $PSScriptRoot -ne "") {
 $WebLocation  = "Deployment"
 
 
-# Required for unsigned scripts & modules.
-# ------------------------------------------------------------
-Set-ExecutionPolicy -ExecutionPolicy Bypass -Scope Process -Force -Confirm:$false
-
-
 # Install IIS Service
 # ------------------------------------------------------------
-# Optional: "Web-IP-Security", "Web-Windows-Auth"
+Write-Verbose -Message "Configure DSC to install required Roles"
 $Features = @("Web-Server",
               "Web-WebServer",
               "Web-Common-Http",
@@ -44,7 +50,9 @@ $Features = @("Web-Server",
               "Web-Performance",
               "Web-Stat-Compression",
               "Web-Mgmt-Tools",
-              "Web-Mgmt-Console"
+              "Web-Mgmt-Console",
+              "Web-IP-Security",
+              "Web-Windows-Auth"
               )
 
 
@@ -62,10 +70,10 @@ Configuration ServerRoles {
 
     Node localhost {
     
-        foreach ($FeatureName in @($ServerData.Roles | ForEach-Object { $_.Name })) {
+        foreach ($Feature in $Features) {
 
-            WindowsFeature $FeatureName {
-                Name   = $FeatureName
+            WindowsFeature $Feature {
+                Name   = $Feature
                 Ensure = 'Present'
             }
         }
@@ -100,12 +108,14 @@ Start-DscConfiguration -Path $DscPath -Force | Out-Null
 
 # Wait for DSC to complete before continuing
 # ------------------------------------------------------------
+Write-Verbose -Message "Wait DSC Configuration"
 $DscJob = Get-Job | Where-Object { $_.Command -like '*Start-DscConfiguration*' -and $_.State -eq 'Running' }
 if ($DscJob) { $DscJob | Wait-Job | Receive-Job -ErrorAction Stop }
 
 
 # Get Default Site configuration
 # ------------------------------------------------------------
+Write-Verbose -Message "Import Web Admin Modules"
 Import-Module WebAdministration -ErrorAction Stop
 
 $DefaultSite  = Get-ChildItem "IIS:\Sites" | Select-Object -First 1
@@ -122,6 +132,8 @@ if ([string]::IsNullOrWhiteSpace($PhysicalPath) -or (-not (Test-Path -Path $Phys
 
 # Create Virtual Directory
 # ------------------------------------------------------------
+Write-Verbose -Message "Create Web Virtual Directory"
+
 $FileLocation = Join-Path -Path $PhysicalPath -ChildPath $WebLocation
 
 if (-NOT (Test-Path "$FileLocation")) {
@@ -136,12 +148,16 @@ if (-NOT ($DeploymentSite)) {
 
 # Allow Directory Browse
 # ------------------------------------------------------------
+Write-Verbose -Message "Configure Dir Browse"
+
 If (-NOT ((Get-WebConfigurationProperty -Location "$($DefaultSite.Name)/$WebLocation" -filter "/system.webServer/directoryBrowse" -Name enabled).Value)) {
     Set-WebConfigurationProperty -Location "$($DefaultSite.Name)/$WebLocation" -filter "/system.webServer/directoryBrowse" -Name enabled -Value $true
 }
 
 # Add FileExtension .PS1
 # ------------------------------------------------------------
+Write-Verbose -Message "Add PowerShell Extension"
+
 $StaticContent = Get-WebConfigurationProperty -Location "$($DefaultSite.Name)/$WebLocation" -Filter "system.webServer/staticContent" -Name "."
 if (-NOT ($StaticContent.Collection.fileExtension.Contains(".ps1"))) {
     Add-WebConfigurationProperty -Location "$($DefaultSite.Name)/$WebLocation" -Filter "system.webServer/staticContent" -Name "." -Value @{ fileExtension='.ps1'; mimeType='text/plain' }
@@ -150,6 +166,8 @@ if (-NOT ($StaticContent.Collection.fileExtension.Contains(".ps1"))) {
 
 # Select platform.
 # ------------------------------------------------------------
+Write-Verbose -Message "Select Platform"
+
 $ComputerSystem = Get-CimInstance -ClassName Win32_ComputerSystem
 switch ($ComputerSystem.Manufacturer) {
     "QEMU" {
@@ -184,6 +202,8 @@ $RequiredRepos += $Platform
 
 # Download and Extract Repo files
 # ------------------------------------------------------------
+Write-Verbose -Message "Download required files from GIT"
+
 $Repositories | Where {$_.name -in $RequiredRepos} | ForEach-Object {
 
     $RepoPath = "$RootPath\$($_.Name)"
@@ -214,3 +234,9 @@ $Repositories | Where {$_.name -in $RequiredRepos} | ForEach-Object {
 
     Remove-Item -Path $ZipPath
 }
+
+
+# Initiate ISO Download.
+# ------------------------------------------------------------
+$MediaScript = Get-ChildItem -Path $RootPath -Recurse -Filter "Get-IntallMediaFiles.ps1"
+Start-Process -FilePath "Powershell.exe" -ArgumentList $($MediaScript.FullName)
